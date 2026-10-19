@@ -270,6 +270,10 @@ func (h *NotificationHandler) Notify(c *gin.Context) {
 		},
 	)
 
+	if err != nil {
+		c.Error(err)
+	}
+
 	channelRoom := fmt.Sprintf("room.%d", userTarget.ID)
 
 	err = h.broadcastService.Send(
@@ -282,17 +286,17 @@ func (h *NotificationHandler) Notify(c *gin.Context) {
 	if err != nil {
 		c.Error(err)
 
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "failed",
-			"message": "WebSocket broadcast failed",
-			"data": gin.H{
-				"error":   err.Error(),
-				"channel": channel,
-				"chat_id": chat.ID,
-				"message": req.Message,
-			},
-		})
-		return
+		// c.JSON(http.StatusInternalServerError, gin.H{
+		// 	"status":  "failed",
+		// 	"message": "WebSocket broadcast failed",
+		// 	"data": gin.H{
+		// 		"error":   err.Error(),
+		// 		"channel": channel,
+		// 		"chat_id": chat.ID,
+		// 		"message": req.Message,
+		// 	},
+		// })
+		// return
 	}
 
 	roomChatUrl, err := h.chatService.GetRoomChatUrl(c, chat.ID, chat.ChatRoomID)

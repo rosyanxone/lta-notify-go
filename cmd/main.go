@@ -1,4 +1,4 @@
-package main
+﻿package main
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"go-chat/internal/adapter/db"
+	httpAdapter "go-chat/internal/adapter/http"
 	broadcaster "go-chat/internal/adapter/websocket"
 	"go-chat/internal/app"
 	"go-chat/internal/app/ai"
@@ -123,6 +124,10 @@ func main() {
 			"Content-Type",
 			"Accept",
 			"Authorization",
+			"X-Requested-With",
+			"X-App-Platform",
+			"X-App-Version",
+			"Cache-Control",
 		},
 		ExposeHeaders: []string{
 			"Content-Length",
@@ -130,6 +135,9 @@ func main() {
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
+
+	// Apply security response headers to every request (fixes securityheaders.com F grade)
+	router.Use(httpAdapter.SecurityHeaders())
 
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
@@ -292,3 +300,6 @@ func handleWebSocket(c *gin.Context) {
 		}
 	}
 }
+
+
+

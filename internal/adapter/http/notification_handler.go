@@ -306,7 +306,7 @@ func (h *NotificationHandler) Notify(c *gin.Context) {
 
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "failed",
-			"message": "Failed to get unread total message",
+			"message": "Failed to get room chat url",
 			"data": gin.H{
 				"error":   err.Error(),
 				"chat_id": chat.ID,

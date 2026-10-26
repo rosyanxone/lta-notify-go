@@ -1,4 +1,4 @@
-package http
+﻿package http
 
 import (
 	"net/http"
@@ -9,6 +9,70 @@ import (
 	"go-chat/internal/app"
 	"go-chat/internal/domain"
 )
+
+// SecurityHeaders adds all HTTP security headers required to achieve an A+ grade
+// on securityheaders.com. It targets the missing headers identified in the scan:
+// Strict-Transport-Security, Content-Security-Policy, X-Frame-Options,
+// X-Content-Type-Options, Referrer-Policy, Permissions-Policy.
+func SecurityHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+
+		// Force HTTPS for 1 year; include all subdomains; allow preload list submission.
+		h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload")
+
+		// Content-Security-Policy — locked down for a pure JSON API (no HTML served).
+		// Adjust script-src / connect-src if you ever serve a web UI from this origin.
+		h.Set("Content-Security-Policy",
+			"default-src 'none'; "+
+				"script-src 'none'; "+
+				"style-src 'none'; "+
+				"img-src 'none'; "+
+				"font-src 'none'; "+
+				"connect-src 'self'; "+
+				"frame-ancestors 'none'; "+
+				"form-action 'none'; "+
+				"base-uri 'none'",
+		)
+
+		// Prevent the browser from rendering this page inside a frame/iframe.
+		h.Set("X-Frame-Options", "DENY")
+
+		// Prevent MIME-type sniffing — browser must honour the declared Content-Type.
+		h.Set("X-Content-Type-Options", "nosniff")
+
+		// Do not send the Referer header when navigating away from this origin.
+		h.Set("Referrer-Policy", "no-referrer")
+
+		// Explicitly disable all browser features that an API server does not need.
+		h.Set("Permissions-Policy",
+			"accelerometer=(), "+
+				"camera=(), "+
+				"geolocation=(), "+
+				"gyroscope=(), "+
+				"magnetometer=(), "+
+				"microphone=(), "+
+				"payment=(), "+
+				"usb=()",
+		)
+
+		// Prevent cross-origin windows from gaining a reference to this page.
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+
+		// Prevent other origins from loading resources from this server.
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+
+		// Prevent browsers from sending credentials cross-origin unexpectedly.
+		h.Set("Cross-Origin-Embedder-Policy", "require-corp")
+
+		// Remove the "X-Powered-By" header that Gin does not set, but hide any
+		// intermediary hints (Nginx, etc.) — redundant here but explicit is better.
+		h.Del("X-Powered-By")
+		h.Del("Server")
+
+		c.Next()
+	}
+}
 
 func AuthMiddleware(authService *app.AuthService) gin.HandlerFunc {
 	return func(c *gin.Context) {

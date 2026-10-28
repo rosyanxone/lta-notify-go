@@ -77,7 +77,8 @@ func (s *NotificationService) SendToUser(ctx context.Context, userID uint, paylo
 			Subscriber:      s.vapidSubject,
 			VAPIDPublicKey:  s.vapidPublicKey,
 			VAPIDPrivateKey: s.vapidPrivateKey,
-			TTL:             30,
+			TTL:             86400,  // 24 hours (holds the message while user is AFK)
+			Urgency:         "high", // Delivers promptly even in idle/battery-saving mode
 		})
 
 		if err != nil {

@@ -30,7 +30,8 @@ func (r NotificationRepository) UpdateUserSubscription(ctx context.Context, user
 	defer tx.Rollback()
 
 	// Delete existing subscriptions for this specific user
-	err := tx.Where("endpoint = ? OR (subscribable_type = ? AND subscribable_id = ?)", req.Endpoint, "App\\Models\\User", userID).
+	// err := tx.Where("endpoint = ? OR (subscribable_type = ? AND subscribable_id = ?)", req.Endpoint, "App\\Models\\User", userID).
+	err := tx.Where("endpoint = ?", req.Endpoint).
 		Delete(&domain.PushSubscription{}).
 		Error
 
@@ -39,11 +40,12 @@ func (r NotificationRepository) UpdateUserSubscription(ctx context.Context, user
 	}
 
 	newSub := domain.PushSubscription{
-		SubscribableID:  userID,
-		Endpoint:        req.Endpoint,
-		PublicKey:       req.Keys.P256dh,
-		AuthToken:       req.Keys.Auth,
-		ContentEncoding: req.ContentEncoding,
+		SubscribableType: "App\\Models\\User",
+		SubscribableID:   userID,
+		Endpoint:         req.Endpoint,
+		PublicKey:        req.Keys.P256dh,
+		AuthToken:        req.Keys.Auth,
+		ContentEncoding:  req.ContentEncoding,
 	}
 
 	err = tx.Create(&newSub).Error

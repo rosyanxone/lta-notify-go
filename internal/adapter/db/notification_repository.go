@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"errors"
-	"fmt"
 	"go-chat/internal/adapter/dto"
 	"go-chat/internal/domain"
 	"go-chat/internal/port"
@@ -29,16 +28,21 @@ func (r NotificationRepository) UpdateUserSubscription(ctx context.Context, user
 	// Automatically rollback if the function exits before committing
 	defer tx.Rollback()
 
-	// Delete existing subscriptions for this specific user
-	// err := tx.Where("endpoint = ? OR (subscribable_type = ? AND subscribable_id = ?)", req.Endpoint, "App\\Models\\User", userID).
-	err := tx.Where("endpoint = ?", req.Endpoint).
-		Delete(&domain.PushSubscription{}).
-		Error
-
-	if err != nil {
-		return err
+	// A renewal may only replace the previous endpoint owned by this account.
+	if req.PreviousEndpoint != "" {
+		result := tx.Where("subscribable_type = ? AND subscribable_id = ? AND endpoint = ?", "App\\Models\\User", userID, req.PreviousEndpoint).Delete(&domain.PushSubscription{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errors.New("subscription no longer current")
+		}
+	} else {
+		// Explicit authenticated registration can reassign this browser after an account switch.
+		if err := tx.Where("endpoint = ?", req.Endpoint).Delete(&domain.PushSubscription{}).Error; err != nil {
+			return err
+		}
 	}
-
 	newSub := domain.PushSubscription{
 		SubscribableType: "App\\Models\\User",
 		SubscribableID:   userID,
@@ -48,7 +52,7 @@ func (r NotificationRepository) UpdateUserSubscription(ctx context.Context, user
 		ContentEncoding:  req.ContentEncoding,
 	}
 
-	err = tx.Create(&newSub).Error
+	err := tx.Create(&newSub).Error
 
 	if err != nil {
 		return err
@@ -72,33 +76,11 @@ func (r NotificationRepository) GetSubscriptionsByUser(ctx context.Context, user
 	return subs, nil
 }
 
-func (r NotificationRepository) UserUnsubscribe(ctx context.Context, endpoint string) error {
-	var pushSubs domain.PushSubscription
+// A delayed 410 must never delete a newly registered row for the same endpoint.
+func (r NotificationRepository) RemoveExpired(ctx context.Context, userID, id uint) error {
+	return r.db.WithContext(ctx).Where("subscribable_type = ? AND subscribable_id = ? AND id = ?", "App\\Models\\User", userID, id).Delete(&domain.PushSubscription{}).Error
+}
 
-	tx := r.db.WithContext(ctx).Begin()
-
-	if tx.Error != nil {
-		return tx.Error
-	}
-
-	// Automatically rollback if the function exits before committing
-	defer tx.Rollback()
-
-	err := tx.Where("endpoint = ?", endpoint).First(&pushSubs).Error
-
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.New("invalid or deleted endpoint")
-		}
-
-		return fmt.Errorf("database error during endpoint lookup: %w", err)
-	}
-
-	err = tx.Delete(&pushSubs).Error
-
-	if err != nil {
-		return err
-	}
-
-	return tx.Commit().Error
+func (r NotificationRepository) UserUnsubscribe(ctx context.Context, userID uint, endpoint string) error {
+	return r.db.WithContext(ctx).Where("subscribable_type = ? AND subscribable_id = ? AND endpoint = ?", "App\\Models\\User", userID, endpoint).Delete(&domain.PushSubscription{}).Error
 }

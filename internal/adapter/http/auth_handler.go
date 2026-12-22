@@ -196,6 +196,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
+	setRenewalCookie(c, "")
 	// err = h.authService.DeleteWebToken(c, req.UserID)
 
 	// if err != nil {

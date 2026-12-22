@@ -239,7 +239,7 @@ func (h *ChatHandler) SendMessage(c *gin.Context) {
 	var req struct {
 		PhoneNumber string `json:"phone_number" binding:"required"`
 		Message     string `json:"message" binding:"required"`
-		IsNotify    bool   `json:"is_notify" binding:"required"`
+		IsNotify    *bool  `json:"is_notify" binding:"required"`
 	}
 
 	err := c.ShouldBind(&req)
@@ -297,68 +297,25 @@ func (h *ChatHandler) SendMessage(c *gin.Context) {
 		return
 	}
 
-	if req.IsNotify {
-		roomChatUrl, err := h.service.GetRoomChatUrl(c, chat.ID, chat.ChatRoomID)
-
-		if err != nil {
-			c.Error(err)
-
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"status":  "failed",
-				"message": "Failed to get unread total message",
-				"data": gin.H{
-					"error":   err.Error(),
-					"chat_id": chat.ID,
-				},
-			})
-			return
-		}
-
-		payload := dto.PushPayload{
-			Title: userSender.Name,
-			Body:  req.Message,
-			// Icon: example.logo.com,
-
-			Actions: []dto.PushAction{
-				{
-					Title:  "Buka",
-					Action: "open_url",
-				},
-			},
-
-			Data: dto.PushData{
-				URL: *roomChatUrl,
-			},
-		}
-
-		err = h.notificationService.SendToUser(c.Request.Context(), userTarget.ID, payload)
-
-		if err != nil {
-			c.Error(err)
-
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"status":  "failed",
-				"message": "Message notification failed to sent",
-				"data": gin.H{
-					"error":   err.Error(),
-					"chat_id": chat.ID,
-					"message": req.Message,
-				},
-			})
-			return
-		}
-	}
-
 	cmd := dto.CreateMessageCommand{
 		ChatID:  chat.ID,
 		Message: req.Message,
 	}
 
-	h.service.CreateNewMessage(c.Request.Context(), cmd)
+	if err := h.service.CreateNewMessage(c.Request.Context(), cmd); err != nil {
+		c.Error(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"status": "failed", "message": "Failed to save message"})
+		return
+	}
+	report := app.PushReport{Status: "skipped"}
+	if *req.IsNotify {
+		report = notifyChat(c, h.service, h.notificationService, chat, userTarget.ID, userSender.Name, req.Message)
+	}
 
 	c.JSON(http.StatusCreated, gin.H{
 		"status":  "success",
 		"message": "Pesan berhasil dikirim",
+		"push":    report,
 		"data":    cmd,
 	})
 }

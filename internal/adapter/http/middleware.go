@@ -1,4 +1,4 @@
-﻿package http
+package http
 
 import (
 	"net/http"
@@ -110,6 +110,7 @@ func AuthMiddleware(authService *app.AuthService) gin.HandlerFunc {
 				"message": "Unauthenticated: " + err.Error(),
 				"data":    nil,
 			})
+			return
 		}
 
 		err = authService.UpdateLastUsedToken(c, tokenID)
@@ -122,6 +123,7 @@ func AuthMiddleware(authService *app.AuthService) gin.HandlerFunc {
 				"message": "Terjadi kesalahan",
 				"data":    nil,
 			})
+			return
 		}
 
 		// Store the user object securely inside the Gin context

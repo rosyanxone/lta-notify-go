@@ -6,7 +6,9 @@ import (
 	"go-chat/internal/app"
 	"go-chat/internal/domain"
 	"go-chat/internal/shared/convert"
+	"log"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -34,6 +36,7 @@ func NewNotificationHandler(
 	// Browser needs, before it can call PushManager.subscribe().
 	web.GET("/vapid-public-key", h.VAPIDPublicKey)
 
+	web.POST("/renew", renewalSession, AuthMiddleware(authService), h.Subscribe)
 	web.Use(AuthMiddleware(authService))
 	{
 		web.POST("/subscribe", h.Subscribe)
@@ -54,6 +57,32 @@ func (h *NotificationHandler) VAPIDPublicKey(c *gin.Context) {
 			"public_key": h.service.VAPIDPublicKey(),
 		},
 	})
+}
+
+const renewalCookie = "__Secure-chat-renewal"
+const renewalPath = "/api/web/renew"
+
+// The browser sends the cookie only on the renewal path. Other routes
+// continue to require explicit Bearer authentication.
+func setRenewalCookie(c *gin.Context, token string) {
+	maxAge := 30 * 24 * 60 * 60
+	if token == "" {
+		maxAge = -1
+	}
+	http.SetCookie(c.Writer, &http.Cookie{Name: renewalCookie, Value: token, Path: renewalPath,
+		MaxAge: maxAge, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+}
+
+func renewalSession(c *gin.Context) {
+	cookie, err := c.Request.Cookie(renewalCookie)
+	if err != nil || cookie.Value == "" || c.GetHeader("X-Push-Renewal") != "1" ||
+		c.ContentType() != "application/json" || (c.GetHeader("Sec-Fetch-Site") != "" && c.GetHeader("Sec-Fetch-Site") != "same-origin") {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"status": "failed", "message": "Invalid renewal session"})
+		return
+	}
+	c.Request.Header.Set("Authorization", "Bearer "+cookie.Value)
+	c.Set("renewingPush", true)
+	c.Next()
 }
 
 func (h *NotificationHandler) Subscribe(c *gin.Context) {
@@ -85,6 +114,11 @@ func (h *NotificationHandler) Subscribe(c *gin.Context) {
 		return
 	}
 
+	renewing := c.GetBool("renewingPush")
+	if renewing != (req.PreviousEndpoint != "") || !strings.HasPrefix(req.Endpoint, "https://") {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "failed", "message": "Invalid subscription endpoint"})
+		return
+	}
 	err = h.service.UpdateUserSubscription(c.Request.Context(), user.ID, req)
 
 	if err != nil {
@@ -98,6 +132,10 @@ func (h *NotificationHandler) Subscribe(c *gin.Context) {
 		return
 	}
 
+	if !renewing {
+		setRenewalCookie(c, strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer "))
+	}
+	log.Printf("push user=%d subscription_saved=true renewal=%t", user.ID, renewing)
 	c.JSON(http.StatusCreated, gin.H{
 		"status":  "success",
 		"message": "Subscription saved successfully",
@@ -123,19 +161,11 @@ func (h *NotificationHandler) Unsubscribe(c *gin.Context) {
 		return
 	}
 
-	err = h.service.UserUnsubscribe(c, req.Endpoint)
+	user := c.MustGet("currentUser").(*domain.User)
+	err = h.service.UserUnsubscribe(c, user.ID, req.Endpoint)
 
 	if err != nil {
 		c.Error(err)
-
-		if err.Error() == "invalid or deleted endpoint" {
-			c.JSON(http.StatusUnprocessableEntity, gin.H{
-				"status":  "failed",
-				"message": "Endpoint do not exists",
-				"data":    nil,
-			})
-			return
-		}
 
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "failed",
@@ -145,6 +175,7 @@ func (h *NotificationHandler) Unsubscribe(c *gin.Context) {
 		return
 	}
 
+	setRenewalCookie(c, "")
 	c.JSON(http.StatusCreated, gin.H{
 		"status":  "success",
 		"message": "Unsubscribe successfully done",
@@ -152,9 +183,7 @@ func (h *NotificationHandler) Unsubscribe(c *gin.Context) {
 	})
 }
 
-// Notify fires a push notification at the logged-in user's own devices.
-// Handy for confirming the whole pipeline (VAPID keys, subscription,
-// service worker) actually works end to end.
+// Notify saves the message and reports provider acceptance separately.
 func (h *NotificationHandler) Notify(c *gin.Context) {
 	userSenderData, exists := c.Get("currentUser")
 
@@ -299,61 +328,13 @@ func (h *NotificationHandler) Notify(c *gin.Context) {
 		// return
 	}
 
-	roomChatUrl, err := h.chatService.GetRoomChatUrl(c, chat.ID, chat.ChatRoomID)
-
-	if err != nil {
-		c.Error(err)
-
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "failed",
-			"message": "Failed to get room chat url",
-			"data": gin.H{
-				"error":   err.Error(),
-				"chat_id": chat.ID,
-			},
-		})
-		return
-	}
-
-	payload := dto.PushPayload{
-		Title: userSender.Name,
-		Body:  req.Message,
-		// Icon: example.logo.com,
-
-		Actions: []dto.PushAction{
-			{
-				Title:  "Buka",
-				Action: "open_url",
-			},
-		},
-
-		Data: dto.PushData{
-			URL: *roomChatUrl,
-		},
-	}
-
-	err = h.service.SendToUser(c.Request.Context(), userTarget.ID, payload)
-
-	if err != nil {
-		c.Error(err)
-
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status":  "failed",
-			"message": "Message notification failed to sent",
-			"data": gin.H{
-				"error":   err.Error(),
-				"chat_id": chat.ID,
-				"message": req.Message,
-			},
-		})
-		return
-	}
-
+	report := notifyChat(c, h.chatService, h.service, chat, userTarget.ID, userSender.Name, req.Message)
 	userNik := convert.NullIfEmpty(userTarget.Employee.UniqueNumber)
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "success",
 		"message": "Message successfully sent",
+		"push":    report,
 		"data": gin.H{
 			"chat_id": chat.ID,
 			"message": req.Message,
@@ -366,5 +347,21 @@ func (h *NotificationHandler) Notify(c *gin.Context) {
 				Role:        userTarget.Roles[0].Name,
 			},
 		},
+	})
+}
+
+// Saving the chat and submitting a push have independent outcomes. Both
+// endpoints call this only after the message has been committed.
+func notifyChat(c *gin.Context, chats *app.ChatService, pushes *app.NotificationService, chat *domain.Chat, targetID uint, title, body string) app.PushReport {
+	url, err := chats.GetRoomChatUrl(c, chat.ID, chat.ChatRoomID)
+	if err != nil {
+		log.Printf("push user=%d chat=%d unread_lookup_failed=true", targetID, chat.ID)
+		fallback := fmt.Sprintf("/chats/%d", chat.ChatRoomID)
+		url = &fallback
+	}
+	return pushes.SendToUser(c.Request.Context(), targetID, dto.PushPayload{
+		Title: title, Body: body,
+		Actions: []dto.PushAction{{Title: "Buka", Action: "open_url"}},
+		Data:    dto.PushData{URL: *url},
 	})
 }

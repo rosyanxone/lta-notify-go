@@ -1,12 +1,12 @@
 package dto
 
 type PushSubscriptionRequest struct {
-	// UserID          uint   `json:"user_id" binding:"required"`
-	Endpoint        string `json:"endpoint" binding:"required"`
-	ContentEncoding string `json:"content_encoding"`
-	Keys            struct {
-		P256dh string `json:"p256dh"`
-		Auth   string `json:"auth"`
+	PreviousEndpoint string `json:"previous_endpoint"`
+	Endpoint         string `json:"endpoint" binding:"required"`
+	ContentEncoding  string `json:"content_encoding"`
+	Keys             struct {
+		P256dh string `json:"p256dh" binding:"required"`
+		Auth   string `json:"auth" binding:"required"`
 	} `json:"keys"`
 }
 
